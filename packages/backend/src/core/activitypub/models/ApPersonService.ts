@@ -4,7 +4,6 @@
  */
 
 import { Inject, Injectable } from '@nestjs/common';
-import promiseLimit from 'promise-limit';
 import { DataSource } from 'typeorm';
 import { ModuleRef } from '@nestjs/core';
 import { DI } from '@/di-symbols.js';
@@ -51,6 +50,10 @@ import type { IActor, ICollection, IObject, IOrderedCollection } from '../type.j
 
 const nameLength = 128;
 const summaryLength = 2048;
+/** ピン留めとして取り込むノートの最大数 */
+const maxFeaturedNotes = 5;
+/** ピン留めコレクションのうち解決を試みる項目の最大数。ノート以外や解決できない項目が続いても際限なく取得しないようにする */
+const maxFeaturedItemsToTry = 20;
 
 type Field = Record<'name' | 'value', string>;
 
@@ -713,19 +716,29 @@ export class ApPersonService implements OnModuleInit {
 		const collection = await _resolver.resolveCollection(user.featured);
 		if (!isCollectionOrOrderedCollection(collection)) throw new Error('Object is not Collection or OrderedCollection');
 
-		// Resolve to Object(may be Note) arrays
+		// 先頭から1件ずつ解決し、ノートが揃った時点で打ち切る。
+		// 全項目を同時に解決すると、ノートを指すURIだけが並ぶコレクションで大量のリクエストが一度に飛ぶため
 		const unresolvedItems = isCollection(collection) ? collection.items : collection.orderedItems;
-		const items = await Promise.all(toArray(unresolvedItems).map(x => _resolver.resolve(x)));
+		const featuredNotes: MiNote[] = [];
+		const sentFrom = new URL(user.uri);
+		let hasFailure = false;
+		for (const unresolvedItem of toArray(unresolvedItems).slice(0, maxFeaturedItemsToTry)) {
+			try {
+				const item = await _resolver.resolve(unresolvedItem);
+				if (getApType(item) !== 'Note') continue; // TODO: Noteでなくてもいいかも
 
-		// Resolve and regist Notes
-		const limit = promiseLimit<MiNote | null>(2);
-		const featuredNotes = await Promise.all(items
-			.filter(item => getApType(item) === 'Note')	// TODO: Noteでなくてもいいかも
-			.slice(0, 5)
-			.map(item => limit(() => this.apNoteService.resolveNote(item, {
-				resolver: _resolver,
-				sentFrom: new URL(user.uri),
-			}))));
+				const note = await this.apNoteService.resolveNote(item, { resolver: _resolver, sentFrom });
+				if (note != null) featuredNotes.push(note);
+				if (featuredNotes.length >= maxFeaturedNotes) break;
+			} catch (err) {
+				// 1件解決できなくても、他の項目でピン留めを更新する
+				hasFailure = true;
+				this.logger.error(err instanceof Error || typeof err === 'string' ? err : new Error('Featured item resolution failed', { cause: err }));
+			}
+		}
+
+		// 相手サーバーの一時的な障害などで1件も解決できなかった場合に、既存のピン留めを消してしまわないようにする
+		if (hasFailure && featuredNotes.length === 0) return;
 
 		await this.db.transaction(async transactionalEntityManager => {
 			await transactionalEntityManager.delete(MiUserNotePining, { userId: user.id });
