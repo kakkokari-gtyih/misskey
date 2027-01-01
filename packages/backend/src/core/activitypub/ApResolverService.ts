@@ -22,6 +22,7 @@ import { LoggerService } from '@/core/LoggerService.js';
 import type Logger from '@/logger.js';
 import { SystemAccountService } from '@/core/SystemAccountService.js';
 import { IdentifiableError } from '@/misc/identifiable-error.js';
+import { StatusError } from '@/misc/status-error.js';
 import type { ICollection, IObject, IOrderedCollection } from './type.js';
 import { isCollectionOrOrderedCollection } from './type.js';
 import { ApDbResolverService } from './ApDbResolverService.js';
@@ -147,8 +148,9 @@ export class Resolver {
 
 		switch (parsed.type) {
 			case 'notes':
-				return this.notesRepository.findOneByOrFail({ id: parsed.id })
+				return this.notesRepository.findOneBy({ id: parsed.id })
 					.then(async note => {
+						if (note == null) throw new StatusError('resolveLocal: note not found', 404, 'note not found');
 						if (parsed.rest === 'activity') {
 							// this refers to the create activity and not the note itself
 							return this.apRendererService.addContext(this.apRendererService.renderCreate(await this.apRendererService.renderNote(note), note));
@@ -157,18 +159,27 @@ export class Resolver {
 						}
 					});
 			case 'users':
-				return this.usersRepository.findOneByOrFail({ id: parsed.id })
-					.then(user => this.apRendererService.renderPerson(user as MiLocalUser));
+				return this.usersRepository.findOneBy({ id: parsed.id })
+					.then(user => {
+						if (user == null) throw new StatusError('resolveLocal: user not found', 404, 'user not found');
+						return this.apRendererService.renderPerson(user as MiLocalUser);
+					});
 			case 'questions':
 				// Polls are indexed by the note they are attached to.
 				return Promise.all([
-					this.notesRepository.findOneByOrFail({ id: parsed.id }),
-					this.pollsRepository.findOneByOrFail({ noteId: parsed.id }),
+					this.notesRepository.findOneBy({ id: parsed.id }),
+					this.pollsRepository.findOneBy({ noteId: parsed.id }),
 				])
-					.then(([note, poll]) => this.apRendererService.renderQuestion({ id: note.userId }, note, poll));
+					.then(([note, poll]) => {
+						if (note == null || poll == null) throw new StatusError('resolveLocal: question not found', 404, 'question not found');
+						return this.apRendererService.renderQuestion({ id: note.userId }, note, poll);
+					});
 			case 'likes':
-				return this.noteReactionsRepository.findOneByOrFail({ id: parsed.id }).then(async reaction =>
-					this.apRendererService.addContext(await this.apRendererService.renderLike(reaction, { uri: null })));
+				return this.noteReactionsRepository.findOneBy({ id: parsed.id })
+					.then(async reaction => {
+						if (reaction == null) throw new StatusError('resolveLocal: reaction not found', 404, 'reaction not found');
+						return this.apRendererService.addContext(await this.apRendererService.renderLike(reaction, { uri: null }));
+					});
 			case 'follows':
 				return this.followRequestsRepository.findOneBy({ id: parsed.id })
 					.then(async followRequest => {

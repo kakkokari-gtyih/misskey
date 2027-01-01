@@ -14,6 +14,7 @@ import { ApRendererService } from '@/core/activitypub/ApRendererService.js';
 import { UserEntityService } from '@/core/entities/UserEntityService.js';
 import { ApDeliverManagerService } from '@/core/activitypub/ApDeliverManagerService.js';
 import { UserBlockingService } from '@/core/UserBlockingService.js';
+import { IdentifiableError } from '@/misc/identifiable-error.js';
 
 @Injectable()
 export class PollService {
@@ -43,16 +44,16 @@ export class PollService {
 	public async vote(user: MiUser, note: MiNote, choice: number) {
 		const poll = await this.pollsRepository.findOneBy({ noteId: note.id });
 
-		if (poll == null) throw new Error('poll not found');
+		if (poll == null) throw new IdentifiableError('d488d9ed-daf7-4c11-8391-60e83cbbc388', 'poll not found');
 
 		// Check whether is valid choice
-		if (poll.choices[choice] == null) throw new Error('invalid choice param');
+		if (poll.choices[choice] == null) throw new IdentifiableError('cd8496b4-40a1-4401-812b-ced60f6a89b1', 'invalid choice param');
 
 		// Check blocking
 		if (note.userId !== user.id) {
 			const blocked = await this.userBlockingService.checkBlocked(note.userId, user.id);
 			if (blocked) {
-				throw new Error('blocked');
+				throw new IdentifiableError('9d673709-0328-47f8-83f9-5e3e658c60c8', 'blocked');
 			}
 		}
 
@@ -64,10 +65,10 @@ export class PollService {
 
 		if (poll.multiple) {
 			if (exist.some(x => x.choice === choice)) {
-				throw new Error('already voted');
+				throw new IdentifiableError('9cabc909-d047-4cec-9527-ec97f243f184', 'already voted');
 			}
 		} else if (exist.length !== 0) {
-			throw new Error('already voted');
+			throw new IdentifiableError('9cabc909-d047-4cec-9527-ec97f243f184', 'already voted');
 		}
 
 		await this.pollVotesRepository.insert({

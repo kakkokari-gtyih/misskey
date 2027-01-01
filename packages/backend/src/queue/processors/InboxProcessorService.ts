@@ -258,6 +258,12 @@ export class InboxProcessorService implements OnApplicationShutdown {
 				return result;
 			}
 		} catch (e) {
+			// 対象が4xx (429を除く) ならリトライしても回復が見込めないのでスキップ
+			if (e instanceof StatusError && !e.isRetryable) {
+				const reason = `skip: ${e.statusCode} while processing activity`;
+				this.logger.warn(`inbox activity ignored: id=${activity.id} reason=${reason}`);
+				return reason;
+			}
 			if (e instanceof IdentifiableError) {
 				switch (e.id) {
 					case '689ee33f-f97c-479a-ac49-1b9f8140af99':
@@ -270,6 +276,12 @@ export class InboxProcessorService implements OnApplicationShutdown {
 						return 'note contains too many mentions';
 					case '09d79f9e-64f1-4316-9cfa-e75c4d091574': // Instance is blocked
 						return 'skip: blocked instance';
+					default: {
+						// IdentifiableErrorは内容や状態を理由とした拒否であり、リトライしても結果が変わらないのでスキップ
+						const reason = `skip: ${e.message || 'rejected'} (${e.id})`;
+						this.logger.warn(`inbox activity ignored: id=${activity.id} reason=${reason}`);
+						return reason;
+					}
 				}
 			}
 			throw e;
